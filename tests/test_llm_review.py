@@ -7,11 +7,13 @@ without making real OpenAI API calls.
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.config import Settings
-from app.diff_parser import parse_diff
-from app.review.llm import review_diff
+from app.diff.parser import parse_diff
+from app.llm.llm_settings import LLMSettings
+from app.review.base import ReviewContext
+from app.review.reviewers.llm import LLMReviewer
 
 DIFF = """diff --git a/app/main.py b/app/main.py
 index 1111111..2222222 100644
@@ -27,18 +29,11 @@ index 1111111..2222222 100644
 """
 
 
-def _settings(**overrides) -> Settings:
-    defaults = {
-        "GITHUB_APP_ID": "12345",
-        "GITHUB_APP_PRIVATE_KEY": "",
-        "GITHUB_WEBHOOK_SECRET": "test-secret",
-        "OPENAI_API_KEY": "sk-test",
-    }
-    defaults.update(overrides)
-    return Settings(**defaults)
+def _settings(api_key: str = "test-key") -> Settings:
+    return Settings(llm=LLMSettings(LLM_PROVIDER="openai", OPENAI_API_KEY=api_key))
 
 
-def _mock_client(content: str) -> AsyncMock:
+def _mock_client(content: str | None) -> AsyncMock:
     mock = AsyncMock()
     choice = MagicMock()
     choice.message.content = content
@@ -46,6 +41,13 @@ def _mock_client(content: str) -> AsyncMock:
     resp.choices = [choice]
     mock.chat.completions.create = AsyncMock(return_value=resp)
     return mock
+
+
+async def _review(settings, diff_text, client):
+    with patch("app.llm.openai_client.AsyncOpenAI", return_value=client):
+        reviewer = LLMReviewer(settings)
+    ctx = ReviewContext(diff_text=diff_text, parsed=parse_diff(diff_text), settings=settings)
+    return await reviewer.review(ctx)
 
 
 async def test_review_diff_parses_valid_findings():
@@ -66,9 +68,7 @@ async def test_review_diff_parses_valid_findings():
     )
     client = _mock_client(findings_json)
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=client)
+    results = await _review(settings, DIFF, client)
     assert len(results) == 1
     assert results[0].vulnerability_class == "sql-injection"
     assert results[0].source == "llm"
@@ -92,9 +92,7 @@ async def test_review_diff_drops_hallucinated_lines():
     )
     client = _mock_client(findings_json)
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=client)
+    results = await _review(settings, DIFF, client)
     assert results == []
 
 
@@ -116,59 +114,45 @@ async def test_review_diff_drops_nonexistent_file():
     )
     client = _mock_client(findings_json)
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=client)
+    results = await _review(settings, DIFF, client)
     assert results == []
 
 
 async def test_review_diff_handles_malformed_json():
     client = _mock_client("NOT VALID JSON")
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=client)
+    results = await _review(settings, DIFF, client)
     assert results == []
 
 
 async def test_review_diff_handles_empty_response():
     client = _mock_client("{}")
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=client)
+    results = await _review(settings, DIFF, client)
     assert results == []
 
 
 async def test_review_diff_handles_null_content():
-    mock = AsyncMock()
-    choice = MagicMock()
-    choice.message.content = None
-    resp = MagicMock()
-    resp.choices = [choice]
-    mock.chat.completions.create = AsyncMock(return_value=resp)
-
+    client = _mock_client(None)
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=mock)
+    results = await _review(settings, DIFF, client)
     assert results == []
 
 
 async def test_review_diff_skips_when_no_api_key():
-    settings = _settings(OPENAI_API_KEY="")
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed)
+    settings = _settings(api_key="")
+    client = _mock_client("{}")
+    results = await _review(settings, DIFF, client)
     assert results == []
+    client.chat.completions.create.assert_not_awaited()
 
 
 async def test_review_diff_skips_empty_diff():
     settings = _settings()
-    parsed = parse_diff("")
-
-    results = await review_diff(settings, "", parsed)
+    client = _mock_client("{}")
+    results = await _review(settings, "", client)
     assert results == []
+    client.chat.completions.create.assert_not_awaited()
 
 
 async def test_review_diff_drops_malformed_finding_items():
@@ -200,9 +184,7 @@ async def test_review_diff_drops_malformed_finding_items():
     )
     client = _mock_client(findings_json)
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=client)
+    results = await _review(settings, DIFF, client)
     assert len(results) == 1
     assert results[0].title == "Valid finding"
 
@@ -227,8 +209,6 @@ async def test_review_diff_sets_source_to_llm():
     )
     client = _mock_client(findings_json)
     settings = _settings()
-    parsed = parse_diff(DIFF)
-
-    results = await review_diff(settings, DIFF, parsed, client=client)
+    results = await _review(settings, DIFF, client)
     assert len(results) == 1
     assert results[0].source == "llm"

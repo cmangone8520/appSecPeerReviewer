@@ -9,11 +9,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.github.github_settings import GitHubSettings
+from app.llm.llm_settings import LLMSettings
 from app.main import app
 
 SECRET = "test-webhook-secret"
@@ -45,14 +48,20 @@ def _pr_payload(
 
 
 @pytest.fixture
-def client(monkeypatch):
+def review_dispatch(monkeypatch):
+    dispatch = AsyncMock()
+    monkeypatch.setattr("app.main.run_review_safe", dispatch)
+    return dispatch
+
+
+@pytest.fixture
+def client(monkeypatch, review_dispatch):
     """Patch get_settings at the module level so the webhook route picks it up."""
     settings = Settings(
-        GITHUB_APP_ID="12345",
-        GITHUB_APP_PRIVATE_KEY="",
-        GITHUB_WEBHOOK_SECRET=SECRET,
-        OPENAI_API_KEY="",
+        github=GitHubSettings(GITHUB_APP_ID="12345", GITHUB_WEBHOOK_SECRET=SECRET),
+        llm=LLMSettings(LLM_PROVIDER="openai", OPENAI_API_KEY=""),
     )
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", MagicMock())
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
     with TestClient(app) as c:
         yield c, settings
@@ -97,7 +106,7 @@ def test_webhook_rejects_missing_signature(client):
 def test_webhook_pong(client):
     c, settings = client
     body = json.dumps({"zen": "test"}).encode()
-    sig = _sign(settings.github_webhook_secret, body)
+    sig = _sign(settings.github.github_webhook_secret, body)
     resp = c.post(
         "/webhook",
         content=body,
@@ -114,7 +123,7 @@ def test_webhook_pong(client):
 def test_webhook_ignores_non_pr_event(client):
     c, settings = client
     body = json.dumps({"action": "created"}).encode()
-    sig = _sign(settings.github_webhook_secret, body)
+    sig = _sign(settings.github.github_webhook_secret, body)
     resp = c.post(
         "/webhook",
         content=body,
@@ -132,7 +141,7 @@ def test_webhook_ignores_closed_action(client):
     c, settings = client
     payload = _pr_payload(action="closed")
     body = json.dumps(payload).encode()
-    sig = _sign(settings.github_webhook_secret, body)
+    sig = _sign(settings.github.github_webhook_secret, body)
     resp = c.post(
         "/webhook",
         content=body,
@@ -150,7 +159,7 @@ def test_webhook_ignores_draft_pr(client):
     c, settings = client
     payload = _pr_payload(action="opened", draft=True)
     body = json.dumps(payload).encode()
-    sig = _sign(settings.github_webhook_secret, body)
+    sig = _sign(settings.github.github_webhook_secret, body)
     resp = c.post(
         "/webhook",
         content=body,
@@ -169,7 +178,7 @@ def test_webhook_rejects_missing_installation_id(client):
     payload = _pr_payload()
     payload["installation"] = {}
     body = json.dumps(payload).encode()
-    sig = _sign(settings.github_webhook_secret, body)
+    sig = _sign(settings.github.github_webhook_secret, body)
     resp = c.post(
         "/webhook",
         content=body,
@@ -182,12 +191,12 @@ def test_webhook_rejects_missing_installation_id(client):
     assert resp.status_code == 400
 
 
-def test_webhook_schedules_review_for_valid_pr(client):
+def test_webhook_schedules_review_for_valid_pr(client, review_dispatch):
     """Valid opened PR event should return 202 'scheduled'."""
     c, settings = client
     payload = _pr_payload(action="opened")
     body = json.dumps(payload).encode()
-    sig = _sign(settings.github_webhook_secret, body)
+    sig = _sign(settings.github.github_webhook_secret, body)
     resp = c.post(
         "/webhook",
         content=body,
@@ -199,6 +208,8 @@ def test_webhook_schedules_review_for_valid_pr(client):
     )
     assert resp.status_code == 202
     assert resp.json()["status"] == "scheduled"
+    review_dispatch.assert_awaited_once()
+    assert review_dispatch.await_args.kwargs["pr_number"] == payload["pull_request"]["number"]
 
 
 @pytest.mark.parametrize("action", ["opened", "synchronize", "reopened", "ready_for_review"])
@@ -206,7 +217,7 @@ def test_webhook_accepts_all_valid_actions(client, action):
     c, settings = client
     payload = _pr_payload(action=action)
     body = json.dumps(payload).encode()
-    sig = _sign(settings.github_webhook_secret, body)
+    sig = _sign(settings.github.github_webhook_secret, body)
     resp = c.post(
         "/webhook",
         content=body,

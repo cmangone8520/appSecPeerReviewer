@@ -69,7 +69,11 @@ def _mint_app_jwt(settings: GitHubSettings) -> str:
     # Support both literal-\n escaped PEM strings and real multiline PEM.
     private_key = settings.github_app_private_key.replace("\\n", "\n")
     token = jwt.encode(payload, private_key, algorithm=settings.github_jwt_algorithm)
-    log.info("app jwt minted app_id=%s valid_for_s=%d", settings.github_app_id, settings.github_jwt_expiry_seconds)
+    log.info(
+        "app jwt minted app_id=%s valid_for_s=%d",
+        settings.github_app_id,
+        settings.github_jwt_expiry_seconds,
+    )
     return token
 
 
@@ -135,7 +139,8 @@ async def get_installation_token(
         if owns_client:
             await client.aclose()
 
-    expires_at = time.time() + settings.github_token_expiry_buffer_seconds  # GitHub issues ≈1 h; refresh a bit early.
+    # GitHub issues ≈1 h; refresh a bit early.
+    expires_at = time.time() + settings.github_token_expiry_buffer_seconds
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     log.info(
         "installation token acquired installation_id=%d expires_in_s=%d elapsed_ms=%d",

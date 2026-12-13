@@ -101,7 +101,9 @@ class LLMReviewer:
     ) -> None:
         self._settings = settings
         self._client: LLMClient = client or build_llm_client(settings.llm, settings.review)
-        self._system_prompt = _load_prompt(settings.review.prompt_file, settings.llm.llm_fallback_prompt)
+        self._system_prompt = _load_prompt(
+            settings.review.prompt_file, settings.llm.llm_fallback_prompt
+        )
         log.info(
             "LLMReviewer initialised provider=%s model=%s",
             self._client.provider,

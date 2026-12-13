@@ -150,7 +150,9 @@ async def query_osv(
                 log.info("osv clean dep=%s@%s", dep.name, dep.version)
                 continue
 
-            log.info("osv vulnerable dep=%s@%s advisories=%d", dep.name, dep.version, len(vulns))
+            num_vulns = len(vulns)
+            vulnerability_label = "vulnerability" if num_vulns == 1 else "vulnerabilities"
+            log.info("osv vulnerable dep=%s@%s advisories=%d", dep.name, dep.version, num_vulns)
             ids = ", ".join(v.get("id", "?") for v in vulns[:5])
             top = vulns[0]
             summary = top.get("summary") or top.get("details") or "No summary available"
@@ -162,7 +164,8 @@ async def query_osv(
                     vulnerability_class=settings.review.deps_vulnerability_class,
                     title=f"{dep.name}@{dep.version} has known vulnerabilities ({ids})",
                     explanation=settings.review.deps_explanation_template.format(
-                        num_vulns=len(vulns),
+                        num_vulns=num_vulns,
+                        vulnerability_label=vulnerability_label,
                         dep_name=dep.name,
                         dep_version=dep.version,
                         dep_ecosystem=dep.ecosystem,
