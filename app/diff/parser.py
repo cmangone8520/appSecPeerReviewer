@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 
 from .models import FileDiff
 
@@ -81,6 +82,8 @@ def parse_diff(text: str) -> list[FileDiff]:
             new_line_no += 1
         elif line.startswith("-") and not line.startswith("---"):
             current.removed_count += 1
+        elif line.startswith("\\"):
+            continue
         else:
             new_line_no += 1
 
@@ -98,6 +101,28 @@ def parse_diff(text: str) -> list[FileDiff]:
         removed_total,
     )
     return files
+
+
+def iter_added_lines(file_diff: FileDiff) -> Iterator[tuple[int, str]]:
+    """Yield ``(new_line_no, content)`` for every ``+`` line in *file_diff*."""
+    new_line_no: int | None = None
+    for raw in file_diff.raw.splitlines():
+        if raw.startswith("@@"):
+            m = _HUNK_RE.match(raw)
+            if m:
+                new_line_no = int(m.group(1))
+            continue
+        if new_line_no is None:
+            continue
+        if raw.startswith("+") and not raw.startswith("+++"):
+            yield new_line_no, raw[1:]
+            new_line_no += 1
+        elif raw.startswith("-") and not raw.startswith("---"):
+            continue
+        elif raw.startswith("\\"):
+            continue
+        else:
+            new_line_no += 1
 
 
 def is_added_line(files: list[FileDiff], path: str, line: int) -> bool:

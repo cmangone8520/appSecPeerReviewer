@@ -2,11 +2,11 @@
 
 Public surface::
 
-    from app.diff import FileDiff, parse_diff, is_added_line
+    from app.diff import FileDiff, is_added_line, iter_added_lines, parse_diff
 """
 
 from .models import FileDiff
-from .parser import is_added_line, parse_diff
+from .parser import is_added_line, iter_added_lines, parse_diff
 
-__all__ = ["FileDiff", "is_added_line", "parse_diff"]
+__all__ = ["FileDiff", "is_added_line", "iter_added_lines", "parse_diff"]
 

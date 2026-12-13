@@ -27,7 +27,7 @@ import httpx
 
 from ...config import Settings
 from ...diff.models import FileDiff
-from ...diff.parser import _HUNK_RE
+from ...diff.parser import iter_added_lines
 from ...models import Finding
 from ..base import ReviewContext
 
@@ -82,7 +82,7 @@ def extract_added_deps(files: list[FileDiff]) -> list[DepRef]:
         if not (is_py_req or is_pyproject or is_pkgjson):
             continue
 
-        for line_no, content in _iter_added(f):
+        for line_no, content in iter_added_lines(f):
             if is_py_req:
                 m = _REQ_RE.match(content)
                 if m:
@@ -212,26 +212,6 @@ def _severity_from_osv(vulns: list[dict]) -> str:
     if strongest_score >= 0.1:
         return "low"
     return "medium"
-
-
-def _iter_added(file_diff: FileDiff):  # noqa: ANN201
-    """Yield ``(new_line_no, content)`` for every ``+`` line in *file_diff*."""
-    new_line_no: int | None = None
-    for raw in file_diff.raw.splitlines():
-        if raw.startswith("@@"):
-            m = _HUNK_RE.match(raw)
-            if m:
-                new_line_no = int(m.group(1))
-            continue
-        if new_line_no is None:
-            continue
-        if raw.startswith("+") and not raw.startswith("+++"):
-            yield new_line_no, raw[1:]
-            new_line_no += 1
-        elif raw.startswith("-") and not raw.startswith("---"):
-            continue
-        else:
-            new_line_no += 1
 
 
 # ---------------------------------------------------------------------------
