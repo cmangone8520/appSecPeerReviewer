@@ -139,7 +139,7 @@ async def get_installation_token(
         if owns_client:
             await client.aclose()
 
-    # GitHub issues ≈1 h; refresh a bit early.
+    # GitHub issues tokens for about an hour; refresh a bit early.
     expires_at = time.time() + settings.github_token_expiry_buffer_seconds
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     log.info(

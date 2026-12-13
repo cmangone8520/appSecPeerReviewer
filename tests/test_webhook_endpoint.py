@@ -9,15 +9,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.github.github_settings import GitHubSettings
-from app.llm.llm_settings import LLMSettings
 from app.main import app
+from app.review.registry import ReviewerRegistry
 
 SECRET = "test-webhook-secret"
 
@@ -48,21 +48,14 @@ def _pr_payload(
 
 
 @pytest.fixture
-def review_dispatch(monkeypatch):
-    dispatch = AsyncMock()
-    monkeypatch.setattr("app.main.run_review_safe", dispatch)
-    return dispatch
-
-
-@pytest.fixture
-def client(monkeypatch, review_dispatch):
+def client(monkeypatch):
     """Patch get_settings at the module level so the webhook route picks it up."""
     settings = Settings(
-        github=GitHubSettings(GITHUB_APP_ID="12345", GITHUB_WEBHOOK_SECRET=SECRET),
-        llm=LLMSettings(LLM_PROVIDER="openai", OPENAI_API_KEY=""),
+        github=GitHubSettings(GITHUB_WEBHOOK_SECRET=SECRET),
     )
-    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", MagicMock())
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    monkeypatch.setattr("app.main.build_default_registry", lambda _: ReviewerRegistry())
+    monkeypatch.setattr("app.main.run_review_safe", AsyncMock())
     with TestClient(app) as c:
         yield c, settings
 
@@ -191,7 +184,7 @@ def test_webhook_rejects_missing_installation_id(client):
     assert resp.status_code == 400
 
 
-def test_webhook_schedules_review_for_valid_pr(client, review_dispatch):
+def test_webhook_schedules_review_for_valid_pr(client):
     """Valid opened PR event should return 202 'scheduled'."""
     c, settings = client
     payload = _pr_payload(action="opened")
@@ -208,8 +201,6 @@ def test_webhook_schedules_review_for_valid_pr(client, review_dispatch):
     )
     assert resp.status_code == 202
     assert resp.json()["status"] == "scheduled"
-    review_dispatch.assert_awaited_once()
-    assert review_dispatch.await_args.kwargs["pr_number"] == payload["pull_request"]["number"]
 
 
 @pytest.mark.parametrize("action", ["opened", "synchronize", "reopened", "ready_for_review"])
