@@ -137,12 +137,12 @@ def _iter_added_lines(file_diff: FileDiff):  # noqa: ANN201
             continue
         if new_line_no is None:
             continue
-        if raw.startswith("+") and not raw.startswith("+++"):
+        if raw.startswith("+"):
             yield new_line_no, raw[1:]
             new_line_no += 1
-        elif raw.startswith("-") and not raw.startswith("---"):
+        elif raw.startswith("-"):
             continue
-        else:
+        elif raw.startswith(" "):
             new_line_no += 1
 
 

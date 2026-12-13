@@ -16,7 +16,6 @@ from ..diff.parser import parse_diff
 from ..models import Finding
 from .base import ReviewContext
 from .registry import ReviewerRegistry
-from .review_utils import _SEVERITY_RANK as _SEVERITY_RANK
 from .review_utils import dedupe_findings
 from .review_utils import summary_body as summary_body
 

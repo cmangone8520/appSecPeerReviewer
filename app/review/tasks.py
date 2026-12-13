@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import time
 
+import httpx
+
 from ..config import Settings
 from ..exceptions import AppSecError
 from ..github.auth import get_installation_token
@@ -57,53 +59,60 @@ async def _run_review(
         head_sha[:8],
     )
 
-    # Step 1 — mint installation token
-    install_token = await get_installation_token(settings.github, installation_id)
+    async with httpx.AsyncClient(timeout=settings.github.github_auth_http_timeout) as client:
+        # Step 1 — mint installation token
+        install_token = await get_installation_token(
+            settings.github, installation_id, client=client
+        )
+        client.timeout = settings.github.github_http_timeout
 
-    # Step 2 — fetch PR diff
-    diff = await get_pr_diff(settings.github, install_token.token, owner, repo_name, pr_number)
-    diff_bytes = len(diff.encode())
-    if diff_bytes > settings.review.max_diff_bytes:
-        log.warning(
-            "diff too large diff_bytes=%d max_diff_bytes=%d target=%s/%s#%d; skipping",
-            diff_bytes,
-            settings.review.max_diff_bytes,
+        # Step 2 — fetch PR diff
+        diff = await get_pr_diff(
+            settings.github, install_token.token, owner, repo_name, pr_number, client=client
+        )
+        diff_bytes = len(diff.encode())
+        if diff_bytes > settings.review.max_diff_bytes:
+            log.warning(
+                "diff too large diff_bytes=%d max_diff_bytes=%d target=%s/%s#%d; skipping",
+                diff_bytes,
+                settings.review.max_diff_bytes,
+                owner,
+                repo_name,
+                pr_number,
+            )
+            return
+
+        # Step 3 — run review pipeline
+        findings = await pipeline.run(settings, diff, delivery_id=delivery_id)
+        log.info(
+            "pipeline returned findings=%d target=%s/%s#%d",
+            len(findings),
             owner,
             repo_name,
             pr_number,
         )
-        return
 
-    # Step 3 — run review pipeline
-    findings = await pipeline.run(settings, diff, delivery_id=delivery_id)
-    log.info(
-        "pipeline returned findings=%d target=%s/%s#%d",
-        len(findings),
-        owner,
-        repo_name,
-        pr_number,
-    )
-
-    # Step 4 — post review
-    body = summary_body(findings)
-    log.info(
-        "posting review findings=%d target=%s/%s#%d",
-        len(findings),
-        owner,
-        repo_name,
-        pr_number,
-    )
-    await post_review(
-        settings.github,
-        install_token.token,
-        owner,
-        repo_name,
-        pr_number,
-        commit_id=head_sha,
-        body=body,
-        findings=findings,
-        event=settings.github.github_review_event,
-    )
+        # Step 4 — post review
+        body = summary_body(findings)
+        log.info(
+            "posting review findings=%d target=%s/%s#%d",
+            len(findings),
+            owner,
+            repo_name,
+            pr_number,
+        )
+        await post_review(
+            settings.github,
+            install_token.token,
+            owner,
+            repo_name,
+            pr_number,
+            commit_id=head_sha,
+            body=body,
+            findings=findings,
+            event=settings.github.github_review_event,
+            client=client,
+        )
 
     elapsed_ms = int((time.perf_counter() - t_start) * 1000)
     log.info(
