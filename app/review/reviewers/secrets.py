@@ -19,8 +19,8 @@ from types import SimpleNamespace
 
 from ...config import Settings
 from ...diff.models import FileDiff
-from ...diff.parser import _HUNK_RE
-from ...models import Finding
+from ...diff.parser import iter_added_lines
+from ...models import Finding, Severity
 from ..base import ReviewContext
 
 log = logging.getLogger("appsec_reviewer")
@@ -37,7 +37,7 @@ class SecretPattern:
 
     name: str
     regex: re.Pattern[str]
-    severity: str = "high"
+    severity: Severity = "high"
 
 
 # Patterns sourced from each vendor's own published prefixes / formats.
@@ -57,6 +57,7 @@ PATTERNS: tuple[SecretPattern, ...] = (
     SecretPattern(
         "private-key-block",
         re.compile(r"-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
+        severity="critical",
     ),
 )
 
@@ -97,7 +98,7 @@ def scan(parsed: list[FileDiff], settings: Settings | None = None) -> list[Findi
     for f in parsed:
         if f.is_binary or not f.path:
             continue
-        for line_no, content in _iter_added_lines(f):
+        for line_no, content in iter_added_lines(f):
             for p in PATTERNS:
                 if p.regex.search(content):
                     log.info(
@@ -110,7 +111,7 @@ def scan(parsed: list[FileDiff], settings: Settings | None = None) -> list[Findi
                         Finding(
                             file=f.path,
                             line=line_no,
-                            severity="critical" if "private-key" in p.name else "high",
+                            severity=p.severity,
                             vulnerability_class=settings.review.secret_vulnerability_class,
                             title=f"Possible {p.name} committed",
                             explanation=settings.review.secret_explanation_template.format(
@@ -124,26 +125,6 @@ def scan(parsed: list[FileDiff], settings: Settings | None = None) -> list[Findi
 
     log.info("secret scan complete findings=%d", len(findings))
     return findings
-
-
-def _iter_added_lines(file_diff: FileDiff):  # noqa: ANN201
-    """Yield ``(new_line_no, content)`` for every ``+`` line in *file_diff*."""
-    new_line_no: int | None = None
-    for raw in file_diff.raw.splitlines():
-        if raw.startswith("@@"):
-            m = _HUNK_RE.match(raw)
-            if m:
-                new_line_no = int(m.group(1))
-            continue
-        if new_line_no is None:
-            continue
-        if raw.startswith("+"):
-            yield new_line_no, raw[1:]
-            new_line_no += 1
-        elif raw.startswith("-"):
-            continue
-        elif raw.startswith(" "):
-            new_line_no += 1
 
 
 # ---------------------------------------------------------------------------
