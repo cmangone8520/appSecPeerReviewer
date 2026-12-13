@@ -141,11 +141,15 @@ async def query_osv(
                     resp.status_code,
                 )
                 resp.raise_for_status()
-                vulns = resp.json().get("vulns") or []
+                payload = resp.json()
             except (httpx.HTTPError, json.JSONDecodeError) as exc:
                 log.warning("osv lookup failed dep=%s@%s error=%s", dep.name, dep.version, exc)
                 continue
 
+            vulns = payload.get("vulns", []) if isinstance(payload, dict) else None
+            if not isinstance(vulns, list) or not all(isinstance(v, dict) for v in vulns):
+                log.warning("osv response invalid dep=%s@%s", dep.name, dep.version)
+                continue
             if not vulns:
                 log.info("osv clean dep=%s@%s", dep.name, dep.version)
                 continue
@@ -163,6 +167,9 @@ async def query_osv(
                     title=f"{dep.name}@{dep.version} has known vulnerabilities ({ids})",
                     explanation=settings.review.deps_explanation_template.format(
                         num_vulns=len(vulns),
+                        vulnerability_label=(
+                            "vulnerability" if len(vulns) == 1 else "vulnerabilities"
+                        ),
                         dep_name=dep.name,
                         dep_version=dep.version,
                         dep_ecosystem=dep.ecosystem,
@@ -225,12 +232,12 @@ def _iter_added(file_diff: FileDiff):  # noqa: ANN201
             continue
         if new_line_no is None:
             continue
-        if raw.startswith("+") and not raw.startswith("+++"):
+        if raw.startswith("+"):
             yield new_line_no, raw[1:]
             new_line_no += 1
-        elif raw.startswith("-") and not raw.startswith("---"):
+        elif raw.startswith("-"):
             continue
-        else:
+        elif raw.startswith(" "):
             new_line_no += 1
 
 

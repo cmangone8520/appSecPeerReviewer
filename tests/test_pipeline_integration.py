@@ -10,10 +10,13 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
+import pytest
 import respx
 
 from app.config import Settings
-from app.review.pipeline import run_review
+from app.llm.llm_settings import LLMSettings
+from app.review.pipeline import ReviewPipeline
+from app.review.registry import build_default_registry
 
 VULN_DIFF = """diff --git a/app/main.py b/app/main.py
 index 1111111..2222222 100644
@@ -60,14 +63,18 @@ index aaa..bbb 100644
 
 
 def _settings(**overrides) -> Settings:
-    defaults = {
-        "GITHUB_APP_ID": "12345",
-        "GITHUB_APP_PRIVATE_KEY": "",
-        "GITHUB_WEBHOOK_SECRET": "test-secret",
-        "OPENAI_API_KEY": "sk-test-key",
-    }
-    defaults.update(overrides)
-    return Settings(**defaults)
+    return Settings(llm=LLMSettings(**({"OPENAI_API_KEY": "sk-test-key"} | overrides)))
+
+
+@pytest.fixture(autouse=True)
+def stub_openai(monkeypatch):
+    monkeypatch.setattr(
+        "app.llm.openai_client.AsyncOpenAI", lambda **kwargs: _mock_openai_response([])
+    )
+
+
+async def run_review(settings, diff):
+    return await ReviewPipeline(build_default_registry(settings)).run(settings, diff)
 
 
 def _mock_openai_response(findings: list[dict]) -> AsyncMock:
@@ -95,7 +102,7 @@ async def test_pipeline_detects_sql_injection_via_llm(monkeypatch):
         }
     ]
     mock_client = _mock_openai_response(llm_findings)
-    monkeypatch.setattr("app.review.llm.AsyncOpenAI", lambda **kw: mock_client)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
     findings = await run_review(settings, VULN_DIFF)
@@ -158,7 +165,7 @@ def _osv_side_effect(request: httpx.Request) -> httpx.Response:
 async def test_pipeline_clean_diff_no_findings(monkeypatch):
     """A clean diff with no vulnerabilities should produce zero findings."""
     mock_client = _mock_openai_response([])
-    monkeypatch.setattr("app.review.llm.AsyncOpenAI", lambda **kw: mock_client)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
     findings = await run_review(settings, CLEAN_DIFF)
@@ -205,7 +212,7 @@ async def test_pipeline_llm_hallucination_filter(monkeypatch):
         },
     ]
     mock_client = _mock_openai_response(llm_findings)
-    monkeypatch.setattr("app.review.llm.AsyncOpenAI", lambda **kw: mock_client)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
     findings = await run_review(settings, VULN_DIFF)
@@ -223,7 +230,7 @@ async def test_pipeline_llm_malformed_json(monkeypatch):
     mock_response = MagicMock()
     mock_response.choices = [mock_choice]
     mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
-    monkeypatch.setattr("app.review.llm.AsyncOpenAI", lambda **kw: mock_client)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
     findings = await run_review(settings, SECRET_DIFF)
@@ -247,7 +254,7 @@ async def test_pipeline_dedupes_across_scanners(monkeypatch):
         }
     ]
     mock_client = _mock_openai_response(llm_findings)
-    monkeypatch.setattr("app.review.llm.AsyncOpenAI", lambda **kw: mock_client)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
     findings = await run_review(settings, SECRET_DIFF)
@@ -266,7 +273,7 @@ async def test_pipeline_osv_failure_does_not_crash(monkeypatch):
         return_value=httpx.Response(500, text="Internal Server Error"),
     )
     mock_client = _mock_openai_response([])
-    monkeypatch.setattr("app.review.llm.AsyncOpenAI", lambda **kw: mock_client)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
     # DEP_DIFF has dependency additions but OSV will fail
@@ -279,7 +286,7 @@ async def test_pipeline_llm_failure_does_not_crash(monkeypatch):
     """If the LLM call throws, the pipeline still returns secret scan results."""
     mock_client = AsyncMock()
     mock_client.chat.completions.create = AsyncMock(side_effect=RuntimeError("API down"))
-    monkeypatch.setattr("app.review.llm.AsyncOpenAI", lambda **kw: mock_client)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
     findings = await run_review(settings, SECRET_DIFF)

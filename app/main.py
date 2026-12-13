@@ -120,12 +120,15 @@ async def webhook(
     """Receive, verify, and dispatch GitHub webhook events."""
     settings = get_settings()
     content_length_raw = request.headers.get("content-length")
-    if content_length_raw:
+    if content_length_raw is not None:
         try:
-            if int(content_length_raw) > settings.max_webhook_bytes:
-                raise HTTPException(status_code=413, detail="payload too large")
+            content_length = int(content_length_raw)
         except ValueError:
             raise HTTPException(status_code=400, detail="invalid content-length") from None
+        if content_length < 0:
+            raise HTTPException(status_code=400, detail="invalid content-length")
+        if content_length > settings.max_webhook_bytes:
+            raise HTTPException(status_code=413, detail="payload too large")
 
     body = await request.body()
     if len(body) > settings.max_webhook_bytes:
@@ -133,15 +136,6 @@ async def webhook(
 
     delivery_id = x_github_delivery or "unknown"
     set_delivery_id(delivery_id)
-    if x_github_delivery and _mark_delivery_seen(
-        x_github_delivery,
-        now=time.monotonic(),
-        ttl_seconds=settings.webhook_replay_ttl_seconds,
-        max_entries=settings.webhook_replay_cache_size,
-    ):
-        log.info("webhook ignored: duplicate delivery_id=%s", x_github_delivery)
-        return {"status": "ignored duplicate delivery"}
-
     log.info(
         "webhook received event=%s body_bytes=%d",
         x_github_event,
@@ -155,6 +149,14 @@ async def webhook(
     if not verify_signature(settings.github.github_webhook_secret, body, x_hub_signature_256):
         log.warning("webhook rejected: bad signature event=%s", x_github_event)
         raise HTTPException(status_code=401, detail="Bad signature")
+    if x_github_delivery and _mark_delivery_seen(
+        x_github_delivery,
+        now=time.monotonic(),
+        ttl_seconds=settings.webhook_replay_ttl_seconds,
+        max_entries=settings.webhook_replay_cache_size,
+    ):
+        log.info("webhook ignored: duplicate delivery_id=%s", x_github_delivery)
+        return {"status": "ignored duplicate delivery"}
 
     # --- Event routing ---
     if x_github_event == "ping":
@@ -166,32 +168,49 @@ async def webhook(
 
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError:
+    except (UnicodeDecodeError, json.JSONDecodeError):
         raise HTTPException(status_code=400, detail="invalid json payload") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="invalid pull request payload")
     action = payload.get("action")
+    if action is not None and not isinstance(action, str):
+        raise HTTPException(status_code=400, detail="invalid pull request action")
 
     _actionable = {"opened", "synchronize", "reopened", "ready_for_review"}
     if action not in _actionable:
         log.info("webhook ignored: action=%s", action)
         return {"status": f"ignored action={action}"}
-    if payload.get("pull_request", {}).get("draft"):
+    pr = payload.get("pull_request")
+    if not isinstance(pr, dict):
+        raise HTTPException(status_code=400, detail="invalid pull request payload")
+    if pr.get("draft"):
         log.info("webhook ignored: draft pull request")
         return {"status": "ignored draft PR"}
 
-    pr = payload["pull_request"]
-    repo = payload["repository"]
-    installation_id = payload.get("installation", {}).get("id")
-    if not installation_id:
+    installation = payload.get("installation")
+    raw_installation_id = installation.get("id") if isinstance(installation, dict) else None
+    if not raw_installation_id:
         log.warning("webhook rejected: missing installation.id")
         raise HTTPException(status_code=400, detail="missing installation.id")
+
+    try:
+        installation_id = int(raw_installation_id)
+        pr_number = int(pr["number"])
+        repo = payload["repository"]
+        owner, repo_name = repo["owner"]["login"], repo["name"]
+        head_sha = pr["head"]["sha"]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise HTTPException(status_code=400, detail="invalid pull request payload") from None
+    if not all(isinstance(value, str) and value for value in (owner, repo_name, head_sha)):
+        raise HTTPException(status_code=400, detail="invalid pull request payload")
 
     pipeline: ReviewPipeline = request.app.state.pipeline
 
     log.info(
         "webhook scheduled review target=%s/%s#%s action=%s installation_id=%s",
-        repo["owner"]["login"],
-        repo["name"],
-        pr["number"],
+        owner,
+        repo_name,
+        pr_number,
         action,
         installation_id,
     )
@@ -200,11 +219,11 @@ async def webhook(
         run_review_safe,
         pipeline=pipeline,
         settings=settings,
-        installation_id=int(installation_id),
+        installation_id=installation_id,
         delivery_id=delivery_id,
-        owner=repo["owner"]["login"],
-        repo_name=repo["name"],
-        pr_number=int(pr["number"]),
-        head_sha=pr["head"]["sha"],
+        owner=owner,
+        repo_name=repo_name,
+        pr_number=pr_number,
+        head_sha=head_sha,
     )
     return {"status": "scheduled"}

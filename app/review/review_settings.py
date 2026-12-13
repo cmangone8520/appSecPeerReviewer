@@ -59,8 +59,7 @@ class ReviewSettings(BaseSettings):
     )
     deps_explanation_template: str = Field(
         default=(
-            "OSV reports {num_vulns} known "
-            "{'vulnerability' if num_vulns == 1 else 'vulnerabilities'} "
+            "OSV reports {num_vulns} known {vulnerability_label} "
             "affecting `{dep_name}=={dep_version}` ({dep_ecosystem}). "
             "Top advisory: {summary}"
         ),
