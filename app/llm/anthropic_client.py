@@ -51,7 +51,13 @@ class AnthropicClient:
         When the ``anthropic`` package is not installed.
     """
 
-    def __init__(self, api_key: str, model: str) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        max_output_tokens: int = _MAX_OUTPUT_TOKENS,
+    ) -> None:
         try:
             import anthropic  # noqa: PLC0415
         except ImportError as exc:
@@ -61,6 +67,7 @@ class AnthropicClient:
             ) from exc
 
         self._model = model
+        self._max_output_tokens = max_output_tokens
         self._client = anthropic.AsyncAnthropic(api_key=api_key)
 
     # ------------------------------------------------------------------
@@ -84,7 +91,7 @@ class AnthropicClient:
         log.info("anthropic complete model=%s", self._model)
         resp = await self._client.messages.create(
             model=self._model,
-            max_tokens=_MAX_OUTPUT_TOKENS,
+            max_tokens=self._max_output_tokens,
             system=system_prompt,
             messages=[{"role": "user", "content": user_message}],
         )

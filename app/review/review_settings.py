@@ -18,6 +18,7 @@ class ReviewSettings(BaseSettings):
     )
     max_diff_bytes: int = Field(
         default=200_000,
+        gt=0,
         alias="MAX_DIFF_BYTES",
         description="Diffs larger than this are skipped to avoid LLM context blowup.",
     )

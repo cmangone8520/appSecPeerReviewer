@@ -134,14 +134,6 @@ class Settings(BaseSettings):
             raise ValueError(f"Missing required environment variables: {names}")
         return self
 
-    # The max_diff_bytes validator was moved to ReviewSettings
-    # @field_validator("max_diff_bytes")
-    # @classmethod
-    # def _validate_max_diff_bytes(cls, v: int) -> int:
-    #     if v <= 0:
-    #         raise ValueError(f"MAX_DIFF_BYTES must be a positive integer, got: {v}")
-    #     return v
-
 
 @lru_cache
 def get_settings() -> Settings:

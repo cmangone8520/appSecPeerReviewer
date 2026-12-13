@@ -55,6 +55,7 @@ class LLMSettings(BaseSettings):
     # Anthropic tuning
     anthropic_max_output_tokens: int = Field(
         default=4096,
+        gt=0,
         alias="ANTHROPIC_MAX_OUTPUT_TOKENS",
         description="Maximum tokens the Anthropic model may generate per request.",
     )
