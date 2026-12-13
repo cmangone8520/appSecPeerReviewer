@@ -45,6 +45,7 @@ _REGISTRY: dict[str, _ProviderFactory] = {
     "anthropic": lambda s: AnthropicClient(
         api_key=s.anthropic_api_key,
         model=s.anthropic_model,
+        max_output_tokens=s.anthropic_max_output_tokens,
     ),
 }
 
