@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+from codecs import escape_decode
 from collections.abc import Iterator
 
 from .models import FileDiff
@@ -57,10 +58,15 @@ def parse_diff(text: str) -> list[FileDiff]:
             continue
         current.raw += line + "\n"
 
-        if line.startswith("+++ "):
-            target = line[4:].strip()
+        if new_line_no is None and line.startswith("+++ "):
+            target = line[4:].split("\t", 1)[0]
             if target == "/dev/null":
                 continue  # file deletion — no path on +++ side
+            if target.startswith('"') and target.endswith('"'):
+                try:
+                    target = escape_decode(target[1:-1].encode())[0].decode(errors="replace")
+                except ValueError:
+                    continue
             current.path = target[2:] if target.startswith("b/") else target
             continue
 
@@ -77,14 +83,12 @@ def parse_diff(text: str) -> list[FileDiff]:
         if new_line_no is None:
             continue
 
-        if line.startswith("+") and not line.startswith("+++"):
+        if line.startswith("+"):
             current.added_lines.add(new_line_no)
             new_line_no += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif line.startswith("-"):
             current.removed_count += 1
-        elif line.startswith("\\"):
-            continue
-        else:
+        elif line.startswith(" "):
             new_line_no += 1
 
     if current is not None:
@@ -114,14 +118,12 @@ def iter_added_lines(file_diff: FileDiff) -> Iterator[tuple[int, str]]:
             continue
         if new_line_no is None:
             continue
-        if raw.startswith("+") and not raw.startswith("+++"):
+        if raw.startswith("+"):
             yield new_line_no, raw[1:]
             new_line_no += 1
-        elif raw.startswith("-") and not raw.startswith("---"):
+        elif raw.startswith("-"):
             continue
-        elif raw.startswith("\\"):
-            continue
-        else:
+        elif raw.startswith(" "):
             new_line_no += 1
 
 
@@ -135,4 +137,3 @@ def is_added_line(files: list[FileDiff], path: str, line: int) -> bool:
         if f.path == path:
             return line in f.added_lines
     return False
-

@@ -7,11 +7,14 @@ without making real OpenAI API calls.
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.config import Settings
-from app.diff_parser import parse_diff
-from app.review.llm import review_diff
+from app.diff.parser import parse_diff
+from app.llm.llm_settings import LLMSettings
+from app.llm.openai_client import OpenAIClient
+from app.review.base import ReviewContext
+from app.review.reviewers.llm import LLMReviewer
 
 DIFF = """diff --git a/app/main.py b/app/main.py
 index 1111111..2222222 100644
@@ -28,14 +31,7 @@ index 1111111..2222222 100644
 
 
 def _settings(**overrides) -> Settings:
-    defaults = {
-        "GITHUB_APP_ID": "12345",
-        "GITHUB_APP_PRIVATE_KEY": "",
-        "GITHUB_WEBHOOK_SECRET": "test-secret",
-        "OPENAI_API_KEY": "sk-test",
-    }
-    defaults.update(overrides)
-    return Settings(**defaults)
+    return Settings(llm=LLMSettings(**({"OPENAI_API_KEY": "sk-test"} | overrides)))
 
 
 def _mock_client(content: str) -> AsyncMock:
@@ -46,6 +42,13 @@ def _mock_client(content: str) -> AsyncMock:
     resp.choices = [choice]
     mock.chat.completions.create = AsyncMock(return_value=resp)
     return mock
+
+
+async def review_diff(settings, diff, parsed, *, client=None):
+    with patch("app.llm.openai_client.AsyncOpenAI", return_value=client):
+        adapter = OpenAIClient(settings.llm.openai_api_key, settings.llm.openai_model)
+    reviewer = LLMReviewer(settings, client=adapter)
+    return await reviewer.review(ReviewContext(diff_text=diff, parsed=parsed, settings=settings))
 
 
 async def test_review_diff_parses_valid_findings():
