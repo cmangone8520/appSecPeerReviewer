@@ -24,7 +24,9 @@ log = logging.getLogger("appsec_reviewer")
 # ---------------------------------------------------------------------------
 
 
-def _auth_headers(settings: GitHubSettings, token: str, *, accept: str = "application/vnd.github+json") -> dict[str, str]:
+def _auth_headers(
+    settings: GitHubSettings, token: str, *, accept: str = "application/vnd.github+json"
+) -> dict[str, str]:
     """Build standard GitHub API request headers (token is never logged)."""
     return {
         "Authorization": f"Bearer {token}",
