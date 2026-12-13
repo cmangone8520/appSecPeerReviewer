@@ -20,6 +20,12 @@ def test_review_settings_rejects_non_positive_max_diff_bytes(bad_value: int) -> 
         ReviewSettings(MAX_DIFF_BYTES=bad_value)
 
 
+@pytest.mark.parametrize("bad_value", [0, -1, -100])
+def test_llm_settings_rejects_non_positive_anthropic_max_output_tokens(bad_value: int) -> None:
+    with pytest.raises(ValidationError):
+        LLMSettings(ANTHROPIC_MAX_OUTPUT_TOKENS=bad_value)
+
+
 async def test_anthropic_client_uses_configured_max_output_tokens(monkeypatch) -> None:
     create = AsyncMock(
         return_value=SimpleNamespace(
