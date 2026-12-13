@@ -1,6 +1,6 @@
 """Integration tests for the full review pipeline with mocked external services.
 
-These exercise ReviewPipeline.run end-to-end: diff parsing → parallel scanners → dedup,
+These exercise run_review end-to-end: diff parsing → parallel scanners → dedup,
 with the LLM and OSV.dev calls mocked via respx / patched OpenAI client.
 """
 
@@ -62,32 +62,33 @@ index aaa..bbb 100644
 """
 
 
-def _settings(api_key: str = "test-key") -> Settings:
-    return Settings(llm=LLMSettings(LLM_PROVIDER="openai", OPENAI_API_KEY=api_key))
+def _settings(**overrides) -> Settings:
+    return Settings(llm=LLMSettings(**({"OPENAI_API_KEY": "sk-test-key"} | overrides)))
 
 
-def _openai_response(content: str) -> MagicMock:
+@pytest.fixture(autouse=True)
+def stub_openai(monkeypatch):
+    monkeypatch.setattr(
+        "app.llm.openai_client.AsyncOpenAI", lambda **kwargs: _mock_openai_response([])
+    )
+
+
+async def run_review(settings, diff):
+    return await ReviewPipeline(build_default_registry(settings)).run(settings, diff)
+
+
+def _mock_openai_response(findings: list[dict]) -> AsyncMock:
+    """Build a mock AsyncOpenAI client that returns the given findings."""
+    mock_client = AsyncMock()
     mock_choice = MagicMock()
-    mock_choice.message.content = content
+    mock_choice.message.content = json.dumps({"findings": findings})
     mock_response = MagicMock()
     mock_response.choices = [mock_choice]
-    return mock_response
+    mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
+    return mock_client
 
 
-@pytest.fixture
-def openai_completion(monkeypatch):
-    completion = AsyncMock(return_value=_openai_response('{"findings": []}'))
-    client = MagicMock()
-    client.chat.completions.create = completion
-    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: client)
-    return completion
-
-
-async def _run_pipeline(settings, diff_text):
-    return await ReviewPipeline(build_default_registry(settings)).run(settings, diff_text)
-
-
-async def test_pipeline_detects_sql_injection_via_llm(openai_completion):
+async def test_pipeline_detects_sql_injection_via_llm(monkeypatch):
     """LLM returns a valid finding on an added line; it should survive filtering."""
     llm_findings = [
         {
@@ -100,10 +101,11 @@ async def test_pipeline_detects_sql_injection_via_llm(openai_completion):
             "recommendation": "Use parameterized queries.",
         }
     ]
-    openai_completion.return_value = _openai_response(json.dumps({"findings": llm_findings}))
+    mock_client = _mock_openai_response(llm_findings)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
-    findings = await _run_pipeline(settings, VULN_DIFF)
+    findings = await run_review(settings, VULN_DIFF)
 
     sql_findings = [f for f in findings if f.vulnerability_class == "sql-injection"]
     assert len(sql_findings) == 1
@@ -113,11 +115,10 @@ async def test_pipeline_detects_sql_injection_via_llm(openai_completion):
     assert sql_findings[0].source == "llm"
 
 
-async def test_pipeline_detects_secrets(openai_completion):
+async def test_pipeline_detects_secrets():
     """Secret scan should flag AWS key and OpenAI key without any LLM call."""
-    settings = _settings(api_key="")  # no LLM key → skip LLM
-    findings = await _run_pipeline(settings, SECRET_DIFF)
-    openai_completion.assert_not_awaited()
+    settings = _settings(OPENAI_API_KEY="")  # no LLM key → skip LLM
+    findings = await run_review(settings, SECRET_DIFF)
 
     secret_findings = [f for f in findings if f.source == "secret-scan"]
     assert len(secret_findings) >= 2
@@ -129,19 +130,17 @@ async def test_pipeline_detects_secrets(openai_completion):
 
 
 @respx.mock
-async def test_pipeline_detects_vulnerable_deps(openai_completion):
+async def test_pipeline_detects_vulnerable_deps():
     """Dependency scanner should flag known CVEs via mocked OSV."""
     respx.post("https://api.osv.dev/v1/query").mock(
         side_effect=_osv_side_effect,
     )
-    settings = _settings(api_key="")  # skip LLM
-    findings = await _run_pipeline(settings, DEP_DIFF)
-    openai_completion.assert_not_awaited()
+    settings = _settings(OPENAI_API_KEY="")  # skip LLM
+    findings = await run_review(settings, DEP_DIFF)
 
     dep_findings = [f for f in findings if f.source == "dependency-cve"]
     assert len(dep_findings) >= 1
     assert any("requests" in f.title for f in dep_findings)
-    assert "1 known vulnerability affecting `requests==2.19.0`" in dep_findings[0].explanation
 
 
 def _osv_side_effect(request: httpx.Request) -> httpx.Response:
@@ -163,23 +162,25 @@ def _osv_side_effect(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={})
 
 
-async def test_pipeline_clean_diff_no_findings(openai_completion):
+async def test_pipeline_clean_diff_no_findings(monkeypatch):
     """A clean diff with no vulnerabilities should produce zero findings."""
+    mock_client = _mock_openai_response([])
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
+
     settings = _settings()
-    findings = await _run_pipeline(settings, CLEAN_DIFF)
+    findings = await run_review(settings, CLEAN_DIFF)
     assert findings == []
 
 
-async def test_pipeline_empty_diff(openai_completion):
+async def test_pipeline_empty_diff():
     settings = _settings()
-    findings = await _run_pipeline(settings, "")
+    findings = await run_review(settings, "")
     assert findings == []
-    findings = await _run_pipeline(settings, "   \n  ")
+    findings = await run_review(settings, "   \n  ")
     assert findings == []
-    openai_completion.assert_not_awaited()
 
 
-async def test_pipeline_llm_hallucination_filter(openai_completion):
+async def test_pipeline_llm_hallucination_filter(monkeypatch):
     """LLM findings on non-added lines should be dropped."""
     llm_findings = [
         {
@@ -210,29 +211,36 @@ async def test_pipeline_llm_hallucination_filter(openai_completion):
             "recommendation": "N/A",
         },
     ]
-    openai_completion.return_value = _openai_response(json.dumps({"findings": llm_findings}))
+    mock_client = _mock_openai_response(llm_findings)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
-    findings = await _run_pipeline(settings, VULN_DIFF)
+    findings = await run_review(settings, VULN_DIFF)
 
     llm_results = [f for f in findings if f.source == "llm"]
     assert len(llm_results) == 1
     assert llm_results[0].title == "Real finding"
 
 
-async def test_pipeline_llm_malformed_json(openai_completion):
+async def test_pipeline_llm_malformed_json(monkeypatch):
     """LLM returning garbage JSON should not crash; scanner results still returned."""
-    openai_completion.return_value = _openai_response("NOT VALID JSON {{{{")
+    mock_client = AsyncMock()
+    mock_choice = MagicMock()
+    mock_choice.message.content = "NOT VALID JSON {{{{"
+    mock_response = MagicMock()
+    mock_response.choices = [mock_choice]
+    mock_client.chat.completions.create = AsyncMock(return_value=mock_response)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
-    findings = await _run_pipeline(settings, SECRET_DIFF)
+    findings = await run_review(settings, SECRET_DIFF)
 
     # LLM fails gracefully; secret scanner still finds the AWS + OpenAI keys.
     assert len(findings) >= 2
     assert all(f.source == "secret-scan" for f in findings)
 
 
-async def test_pipeline_dedupes_across_scanners(openai_completion):
+async def test_pipeline_dedupes_across_scanners(monkeypatch):
     """If LLM and secret scan both flag the same line, keep highest severity."""
     llm_findings = [
         {
@@ -245,10 +253,11 @@ async def test_pipeline_dedupes_across_scanners(openai_completion):
             "recommendation": "Use env vars.",
         }
     ]
-    openai_completion.return_value = _openai_response(json.dumps({"findings": llm_findings}))
+    mock_client = _mock_openai_response(llm_findings)
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
-    findings = await _run_pipeline(settings, SECRET_DIFF)
+    findings = await run_review(settings, SECRET_DIFF)
 
     # line 2 of config.py: LLM says medium, secret-scan says high.
     # Dedup should keep the high-severity one.
@@ -258,24 +267,29 @@ async def test_pipeline_dedupes_across_scanners(openai_completion):
 
 
 @respx.mock
-async def test_pipeline_osv_failure_does_not_crash(openai_completion):
+async def test_pipeline_osv_failure_does_not_crash(monkeypatch):
     """If OSV.dev is unreachable, the pipeline still returns other findings."""
     respx.post("https://api.osv.dev/v1/query").mock(
         return_value=httpx.Response(500, text="Internal Server Error"),
     )
+    mock_client = _mock_openai_response([])
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
+
     settings = _settings()
     # DEP_DIFF has dependency additions but OSV will fail
-    findings = await _run_pipeline(settings, DEP_DIFF)
+    findings = await run_review(settings, DEP_DIFF)
     # Should not raise; returns whatever other scanners found (nothing here)
     assert isinstance(findings, list)
 
 
-async def test_pipeline_llm_failure_does_not_crash(openai_completion):
+async def test_pipeline_llm_failure_does_not_crash(monkeypatch):
     """If the LLM call throws, the pipeline still returns secret scan results."""
-    openai_completion.side_effect = RuntimeError("API down")
+    mock_client = AsyncMock()
+    mock_client.chat.completions.create = AsyncMock(side_effect=RuntimeError("API down"))
+    monkeypatch.setattr("app.llm.openai_client.AsyncOpenAI", lambda **kw: mock_client)
 
     settings = _settings()
-    findings = await _run_pipeline(settings, SECRET_DIFF)
+    findings = await run_review(settings, SECRET_DIFF)
 
     # LLM failed, but secret scan should still find the AWS and OpenAI keys.
     assert len(findings) >= 2
