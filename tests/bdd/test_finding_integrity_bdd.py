@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from types import SimpleNamespace
@@ -174,3 +175,40 @@ async def test_given_mixed_osv_responses_when_querying_then_successful_results_s
     assert (finding.file, finding.line, finding.severity) == ("requirements.txt", 6, "critical")
     assert "TEST-123" in finding.title
     assert "OSV reports 2 known vulnerabilities" in finding.explanation
+
+
+async def test_given_many_osv_queries_when_one_is_slow_then_free_slots_keep_working():
+    deps = [DepRef("requirements.txt", i, "PyPI", f"package-{i}", "1.0.0") for i in range(1, 10)]
+    release_first_wave = asyncio.Event()
+    last_started = asyncio.Event()
+    requested = []
+    completed = []
+    in_flight = peak = 0
+
+    async def handle(request):
+        nonlocal in_flight, peak
+        name = json.loads(request.content)["package"]["name"]
+        requested.append(name)
+        in_flight += 1
+        peak = max(peak, in_flight)
+        if len(requested) == 8:
+            asyncio.get_running_loop().call_soon(release_first_wave.set)
+        if name == deps[-1].name:
+            last_started.set()
+
+        await release_first_wave.wait()
+        if name == deps[0].name:
+            await last_started.wait()
+
+        in_flight -= 1
+        completed.append(name)
+        return httpx.Response(200, json={"vulns": [{"id": "TEST-123"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        async with asyncio.timeout(5):
+            findings = await query_osv(deps, Settings(), client=client)
+
+    assert peak == 8
+    assert sorted(requested) == sorted(dep.name for dep in deps)
+    assert completed.index(deps[-1].name) < completed.index(deps[0].name)
+    assert [finding.line for finding in findings] == [dep.line for dep in deps]
