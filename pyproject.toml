@@ -5,7 +5,7 @@ description = "GitHub App that performs LLM-driven application-security review o
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
-    "uvicorn[standard]>=0.30",
+    "uvicorn[standard]>=0.57.0",
     "httpx>=0.27",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
