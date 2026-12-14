@@ -368,6 +368,9 @@ OPENAI_MODEL=gpt-4o
 ```
 
 Supports any model that accepts `json_object` response format (e.g. `gpt-4o`, `gpt-4-turbo`, `gpt-4o-mini`).
+The app sends `OPENAI_MAX_OUTPUT_TOKENS` as `max_completion_tokens`, replacing the
+deprecated `max_tokens` request field. Custom OpenAI-compatible endpoints must accept
+the new field. For reasoning models, the limit includes both visible output and reasoning tokens.
 
 ### Anthropic Claude
 
