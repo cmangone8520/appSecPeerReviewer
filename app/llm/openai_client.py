@@ -64,7 +64,7 @@ class OpenAIClient:
         log.info("openai complete model=%s", self._model)
         resp = await self._client.chat.completions.create(
             model=self._model,
-            max_tokens=self._max_output_tokens,
+            max_completion_tokens=self._max_output_tokens,
             response_format={"type": "json_object"},
             messages=[
                 {"role": "system", "content": system_prompt},

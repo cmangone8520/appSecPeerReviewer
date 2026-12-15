@@ -84,6 +84,7 @@ async def test_given_sdk_response_when_completing_then_provider_normalizes_it(
         LLM_PROVIDER=provider,
         OPENAI_API_KEY="synthetic-openai",
         OPENAI_MODEL="configured-model",
+        OPENAI_MAX_OUTPUT_TOKENS=2048,
         ANTHROPIC_API_KEY="synthetic-anthropic",
         ANTHROPIC_MODEL="configured-model",
     )
@@ -107,6 +108,8 @@ async def test_given_sdk_response_when_completing_then_provider_normalizes_it(
         )
         assert request["messages"][0] == {"role": "system", "content": "system text"}
         assert request["response_format"] == {"type": "json_object"}
+        assert request["max_completion_tokens"] == 2048
+        assert "max_tokens" not in request
     else:
         constructor.assert_called_once_with(api_key="synthetic-anthropic")
         assert request["system"] == "system text"
