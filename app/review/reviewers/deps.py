@@ -17,6 +17,7 @@ Limitations (MVP)
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -105,6 +106,8 @@ def extract_added_deps(files: list[FileDiff]) -> list[DepRef]:
 # OSV.dev API
 # ---------------------------------------------------------------------------
 
+_OSV_MAX_CONCURRENCY = 8
+
 
 async def query_osv(
     deps: list[DepRef],
@@ -121,10 +124,11 @@ async def query_osv(
     log.info("osv query start deps=%d", len(deps))
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=settings.review.osv_http_timeout)
-    findings: list[Finding] = []
+    findings_by_dep: list[Finding | None] = [None] * len(deps)
+    pending = iter(enumerate(deps))
 
-    try:
-        for dep in deps:
+    async def lookup_pending() -> None:
+        for index, dep in pending:
             try:
                 resp = await client.post(
                     settings.review.osv_api_url,
@@ -158,33 +162,40 @@ async def query_osv(
             ids = ", ".join(v.get("id", "?") for v in vulns[:5])
             top = vulns[0]
             summary = top.get("summary") or top.get("details") or "No summary available"
-            findings.append(
-                Finding(
-                    file=dep.file,
-                    line=dep.line,
-                    severity=_severity_from_osv(vulns),
-                    vulnerability_class=settings.review.deps_vulnerability_class,
-                    title=f"{dep.name}@{dep.version} has known vulnerabilities ({ids})",
-                    explanation=settings.review.deps_explanation_template.format(
-                        num_vulns=len(vulns),
-                        vulnerability_label=(
-                            "vulnerability" if len(vulns) == 1 else "vulnerabilities"
-                        ),
-                        dep_name=dep.name,
-                        dep_version=dep.version,
-                        dep_ecosystem=dep.ecosystem,
-                        summary=summary,
+            findings_by_dep[index] = Finding(
+                file=dep.file,
+                line=dep.line,
+                severity=_severity_from_osv(vulns),
+                vulnerability_class=settings.review.deps_vulnerability_class,
+                title=f"{dep.name}@{dep.version} has known vulnerabilities ({ids})",
+                explanation=settings.review.deps_explanation_template.format(
+                    num_vulns=len(vulns),
+                    vulnerability_label=(
+                        "vulnerability" if len(vulns) == 1 else "vulnerabilities"
                     ),
-                    recommendation=settings.review.deps_recommendation_template.format(
-                        dep_name=dep.name
-                    ),
-                    source=settings.review.deps_source,
-                )
+                    dep_name=dep.name,
+                    dep_version=dep.version,
+                    dep_ecosystem=dep.ecosystem,
+                    summary=summary,
+                ),
+                recommendation=settings.review.deps_recommendation_template.format(
+                    dep_name=dep.name
+                ),
+                source=settings.review.deps_source,
             )
+
+    try:
+        if len(deps) == 1:
+            await lookup_pending()
+        else:
+            async with asyncio.TaskGroup() as tasks:
+                for _ in range(min(len(deps), _OSV_MAX_CONCURRENCY)):
+                    tasks.create_task(lookup_pending())
     finally:
         if owns_client:
             await client.aclose()
 
+    findings = [finding for finding in findings_by_dep if finding is not None]
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     log.info(
         "osv query complete deps=%d findings=%d elapsed_ms=%d",
