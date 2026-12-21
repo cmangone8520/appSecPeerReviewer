@@ -6,8 +6,9 @@ the fastest of the three built-in reviewers.
 
 Extending the pattern list
 --------------------------
-Add a :class:`SecretPattern` entry to :data:`PATTERNS`.  Use the vendor's own
-published token shape where possible — tight patterns mean fewer false positives.
+Add a :class:`SecretPattern` entry to :data:`PATTERNS` and cover a required
+marker for it in the pre-filter in :func:`scan`. Use the vendor's own published
+token shape where possible — tight patterns mean fewer false positives.
 """
 
 from __future__ import annotations
@@ -99,6 +100,20 @@ def scan(parsed: list[FileDiff], settings: Settings | None = None) -> list[Findi
         if f.is_binary or not f.path:
             continue
         for line_no, content in iter_added_lines(f):
+            if not (
+                "AKIA" in content
+                or "ASIA" in content
+                or "aw" in content.lower()  # Ignore-case aws also accepts Unicode long s.
+                or "gh" in content
+                or "github_pat_" in content
+                or "sk-" in content
+                or "sk_" in content
+                or "rk_" in content
+                or "xox" in content
+                or "AIza" in content
+                or "-----BEGIN " in content
+            ):
+                continue
             for p in PATTERNS:
                 if p.regex.search(content):
                     log.info(
