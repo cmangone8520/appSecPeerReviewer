@@ -240,7 +240,7 @@ Create a `.env` in the repository root. Minimum required values:
 # ── LLM provider (see "Swapping LLM providers" below) ──────────────────────
 LLM_PROVIDER=openai
 OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o
+OPENAI_MODEL=gpt-6-luna
 OPENAI_HTTP_TIMEOUT=30
 OPENAI_MAX_OUTPUT_TOKENS=4096
 
@@ -325,7 +325,7 @@ Startup log shows active reviewers and LLM provider:
 
 ```
 INFO [...] appSec Peer Reviewer started reviewers=['secret-scan', 'dependency-cve', 'llm']
-INFO [...] LLMReviewer initialised provider=openai model=gpt-4o
+INFO [...] LLMReviewer initialised provider=openai model=gpt-6-luna
 INFO [...] loaded system prompt path=prompts/security_review.txt chars=9842
 ```
 
@@ -364,10 +364,11 @@ The LLM layer is fully abstracted behind the `LLMClient` Protocol.  To switch pr
 ```dotenv
 LLM_PROVIDER=openai
 OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o
+OPENAI_MODEL=gpt-6-luna
 ```
 
-Supports any model that accepts `json_object` response format (e.g. `gpt-4o`, `gpt-4-turbo`, `gpt-4o-mini`).
+You can override the default with any Chat Completions model that accepts the
+`json_object` response format.
 The app sends `OPENAI_MAX_OUTPUT_TOKENS` as `max_completion_tokens`, replacing the
 deprecated `max_tokens` request field. Custom OpenAI-compatible endpoints must accept
 the new field. For reasoning models, the limit includes both visible output and reasoning tokens.
@@ -459,7 +460,7 @@ OpenAI/Anthropic, GitHub API, and OSV.dev are not called by the unit suite — t
 |---|---|---|---|
 | `LLM_PROVIDER` | no | `openai` | Active LLM provider. Values: `openai`, `anthropic`. |
 | `OPENAI_API_KEY` | if openai | — | OpenAI auth key. |
-| `OPENAI_MODEL` | no | `gpt-4o` | Any `json_object`-capable model. |
+| `OPENAI_MODEL` | no | `gpt-6-luna` | Any `json_object`-capable model. |
 | `OPENAI_HTTP_TIMEOUT` | no | `30.0` | Timeout (seconds) per OpenAI request. |
 | `OPENAI_MAX_OUTPUT_TOKENS` | no | `4096` | Upper bound on OpenAI completion size. |
 | `ANTHROPIC_API_KEY` | if anthropic | — | Anthropic auth key. |
@@ -572,7 +573,7 @@ Output should start with `-----BEGIN RSA PRIVATE KEY-----`.
 **OpenAI 401**  `OPENAI_API_KEY` is wrong or expired. Rotate it and update `.env`.
 
 **OpenAI 429 / model not found**  
-Rate limit or wrong model name. Try `OPENAI_MODEL=gpt-4o-mini` or check your tier.
+Check your project's rate limits and access to the model set in `OPENAI_MODEL`.
 
 **Anthropic `ImportError`**  
 Run `uv add anthropic` (or `pip install anthropic`).
@@ -595,7 +596,7 @@ fly launch --copy-config --no-deploy
 fly secrets set \
   LLM_PROVIDER=openai \
   OPENAI_API_KEY=... \
-  OPENAI_MODEL=gpt-4o \
+  OPENAI_MODEL=gpt-6-luna \
   GITHUB_APP_ID=... \
   GITHUB_APP_PRIVATE_KEY="$(cat ~/.config/appsec-peer-reviewer/app.pem)" \
   GITHUB_WEBHOOK_SECRET=...

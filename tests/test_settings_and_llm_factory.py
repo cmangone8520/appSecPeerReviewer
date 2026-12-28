@@ -14,6 +14,12 @@ from app.llm.llm_settings import LLMSettings
 from app.review.review_settings import ReviewSettings
 
 
+def test_openai_model_defaults_to_gpt_6_luna(monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+
+    assert LLMSettings(_env_file=None).openai_model == "gpt-6-luna"
+
+
 @pytest.mark.parametrize("bad_value", [0, -1, -100])
 def test_review_settings_rejects_non_positive_max_diff_bytes(bad_value: int) -> None:
     with pytest.raises(ValidationError):

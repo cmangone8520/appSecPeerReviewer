@@ -7,7 +7,7 @@ Configuration (via ``Settings`` / ``.env``)
 -------------------------------------------
     LLM_PROVIDER=openai            # select this implementation
     OPENAI_API_KEY=sk-...
-    OPENAI_MODEL=gpt-4o            # any model that supports json_object response format
+    OPENAI_MODEL=gpt-6-luna         # any model that supports json_object response format
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class OpenAIClient:
     api_key:
         OpenAI API key (``OPENAI_API_KEY``).
     model:
-        Model identifier (``OPENAI_MODEL``), e.g. ``"gpt-4o"``.
+        Model identifier (``OPENAI_MODEL``), e.g. ``"gpt-6-luna"``.
     """
 
     def __init__(
