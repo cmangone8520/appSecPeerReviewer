@@ -19,7 +19,7 @@ class LLMSettings(BaseSettings):
 
     # OpenAI
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
-    openai_model: str = Field(default="gpt-4o", alias="OPENAI_MODEL")
+    openai_model: str = Field(default="gpt-6-luna", alias="OPENAI_MODEL")
     openai_http_timeout: float = Field(
         default=30.0,
         alias="OPENAI_HTTP_TIMEOUT",
