@@ -89,11 +89,12 @@ async def get_pr_diff(
     log.info("github get_pr_diff request target=%s/%s#%d", owner, repo, pr_number)
 
     owns_client = client is None
-    client = client or httpx.AsyncClient(timeout=settings.github_http_timeout)
+    client = client or httpx.AsyncClient()
     try:
         resp = await client.get(
             url,
             headers=_auth_headers(settings, token, accept="application/vnd.github.v3.diff"),
+            timeout=settings.github_http_timeout,
         )
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         log.info(
@@ -178,9 +179,14 @@ async def post_review(
     )
 
     owns_client = client is None
-    client = client or httpx.AsyncClient(timeout=settings.github_http_timeout)
+    client = client or httpx.AsyncClient()
     try:
-        resp = await client.post(url, headers=_auth_headers(settings, token), json=payload)
+        resp = await client.post(
+            url,
+            headers=_auth_headers(settings, token),
+            json=payload,
+            timeout=settings.github_http_timeout,
+        )
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         log.info(
             "github post_review response target=%s/%s#%d status=%d elapsed_ms=%d",

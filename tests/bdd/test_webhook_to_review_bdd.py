@@ -51,7 +51,9 @@ def test_given_signed_pr_when_reviewed_then_posts_expected_github_review(
 
     with respx.mock(assert_all_called=True) as http:
         auth = http.post(f"{GITHUB}/app/installations/7/access_tokens").respond(
-            201, json={"token": "synthetic-installation-token"}
+            201,
+            json={"token": "synthetic-installation-token"},
+            headers={"Set-Cookie": "session=synthetic-cookie; Path=/"},
         )
         fetch = http.get(f"{GITHUB}/repos/team/project/pulls/42").respond(200, text=diff)
         review = http.post(f"{GITHUB}/repos/team/project/pulls/42/reviews").respond(
@@ -65,6 +67,10 @@ def test_given_signed_pr_when_reviewed_then_posts_expected_github_review(
         # When the real webhook, background task and pipeline run.
         with TestClient(main.app) as client:
             response = signed_pr(client, pr_payload)
+            shared = main.app.state.github_client
+            assert not shared.is_closed
+
+        assert shared.is_closed
 
     # Then GitHub receives exactly one review for the delivered head SHA.
     assert response.status_code == 202
@@ -74,6 +80,7 @@ def test_given_signed_pr_when_reviewed_then_posts_expected_github_review(
     assert diff in complete.await_args.kwargs["messages"][1]["content"]
     assert auth.calls.last.request.headers["Authorization"] == "Bearer synthetic-jwt"
     assert fetch.calls.last.request.headers["Accept"] == "application/vnd.github.v3.diff"
+    assert "Cookie" not in fetch.calls.last.request.headers
     request: httpx.Request = review.calls.last.request
     assert review.call_count == 1
     assert request.headers["Authorization"] == "Bearer synthetic-installation-token"
