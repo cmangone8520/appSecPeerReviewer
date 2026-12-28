@@ -121,9 +121,9 @@ async def get_installation_token(
     }
 
     owns_client = client is None
-    client = client or httpx.AsyncClient(timeout=settings.github_auth_http_timeout)
+    client = client or httpx.AsyncClient()
     try:
-        resp = await client.post(url, headers=headers)
+        resp = await client.post(url, headers=headers, timeout=settings.github_auth_http_timeout)
         log.info(
             "installation token response installation_id=%d status=%d",
             installation_id,

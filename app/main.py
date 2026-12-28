@@ -24,7 +24,9 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 
+import httpx
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, status
 
 from .config import get_settings
@@ -80,7 +82,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         "appSec Peer Reviewer started reviewers=%s",
         registry.names(),
     )
-    yield
+    async with httpx.AsyncClient(
+        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())),
+    ) as github_client:
+        app.state.github_client = github_client
+        yield
     log.info("appSec Peer Reviewer shutting down")
 
 
@@ -225,5 +231,6 @@ async def webhook(
         repo_name=repo_name,
         pr_number=pr_number,
         head_sha=head_sha,
+        github_client=request.app.state.github_client,
     )
     return {"status": "scheduled"}

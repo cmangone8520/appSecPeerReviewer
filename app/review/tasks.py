@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import nullcontext
 
 import httpx
 
@@ -48,6 +49,7 @@ async def _run_review(
     repo_name: str,
     pr_number: int,
     head_sha: str,
+    github_client: httpx.AsyncClient | None = None,
 ) -> None:
     """Execute the full review lifecycle for a single PR."""
     t_start = time.perf_counter()
@@ -59,13 +61,13 @@ async def _run_review(
         head_sha[:8],
     )
 
-    async with httpx.AsyncClient(timeout=settings.github.github_auth_http_timeout) as client:
+    async with (
+        nullcontext(github_client) if github_client is not None else httpx.AsyncClient()
+    ) as client:
         # Step 1 — mint installation token
         install_token = await get_installation_token(
             settings.github, installation_id, client=client
         )
-        client.timeout = settings.github.github_http_timeout
-
         # Step 2 — fetch PR diff
         diff = await get_pr_diff(
             settings.github, install_token.token, owner, repo_name, pr_number, client=client
